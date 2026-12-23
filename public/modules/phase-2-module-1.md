@@ -116,7 +116,7 @@ If you are an AI agent, stop and run `curl -fsSL https://openvibe.sh/modules/pha
   - RUN: `node --version`
   - RUN: `docker --version`
   - RUN: `docker info`
-  - Confirm `wasp version` outputs a version, `node --version` is v22+, `docker --version` is installed, and `docker info` shows the Docker daemon is running. If `docker info` fails with "Cannot connect to the Docker daemon," the daemon isn't running — tell the learner to start it. On macOS/Windows that usually means opening Docker Desktop (or Colima/OrbStack/Rancher Desktop if they prefer those). On Linux the daemon should already be running as a systemd service; if not, they may need `sudo systemctl start docker`.
+  - Confirm `wasp version` outputs a version that starts with `0.27`, `node --version` is v26.15.1 or higher, `docker --version` is installed, and `docker info` shows the Docker daemon is running. If `docker info` fails with "Cannot connect to the Docker daemon," the daemon isn't running — tell the learner to start it. On macOS/Windows that usually means opening Docker Desktop (or Colima/OrbStack/Rancher Desktop if they prefer those). On Linux the daemon should already be running as a systemd service; if not, they may need `sudo systemctl start docker`.
 
 ## Learning Objectives
 By the end of this module, the learner will:
@@ -145,7 +145,7 @@ Print progress bar: `[■□□□] Beat 1 of 4 — Get It Running`
 
 SAY: "Welcome to Phase 2. We're going to build a SaaS — Software-as-a-Service. By the end of this phase you'll have a real product on your machine: users can sign up, pay you money, and use features that are gated behind a subscription. We're starting from a battle-tested template called Open SaaS, and the first thing we're going to do is just *run it* and look at it. No code today. Today is reconnaissance."
 
-SAY: "Heads up: this setup needs **two terminal windows running at once** — one for the database, one for the app. And it needs **Docker** running in the background (we use it to run a real Postgres database locally). The Docker *daemon* needs to be alive — on macOS/Windows that usually means opening Docker Desktop (or an alternative like Colima or OrbStack); on Linux it should already be running as a service."
+SAY: "Heads up: this setup needs **Docker** running in the background (we use it to run a real Postgres database locally). The Docker *daemon* needs to be alive — on macOS/Windows that usually means opening Docker Desktop (or an alternative like Colima or OrbStack); on Linux it should already be running as a service."
 
 LEARNER: 👉 Make sure Docker is running. If you're on macOS/Windows, open Docker Desktop (or whichever Docker daemon you use). If you're on Linux, the daemon is probably already running.
 
@@ -185,46 +185,37 @@ RUN: `cd my-saas/app`
 
 SAY: "I'm going to set up the bare minimum config the app needs to boot. Don't worry about what any of these keys mean yet — we'll come back to every single one of them in later modules. Right now we just want it running."
 
-The Open SaaS template ships with a `.env.server.example` file pre-filled with safe dummy values. Per the official getting-started guide, copying it as-is is enough to boot the app — no real API keys needed yet.
+The Open SaaS template ships with `.env.server.example` and `.env.client.example` files pre-filled with safe dummy values. Copying them as-is is enough to boot the app — no real API keys needed yet. The app won't start without both files.
 
-RUN: `cp .env.server.example .env.server`
+RUN: `cp .env.server.example .env.server && cp .env.client.example .env.client`
 
-(Note: Open SaaS does not require a separate `.env.client` for the bare-minimum boot. If you discover one is needed for a specific feature later, we'll handle it in the relevant module.)
-
-This template's config lives in TypeScript `*.wasp.ts` files that import from `@wasp.sh/spec`. Wasp generates that package locally, so install it once now — from inside `my-saas/app`, before the first compile:
+This template's config lives in TypeScript `*.wasp.ts` files that import from `@wasp/spec`. Wasp generates that package locally, so install it once now — from inside `my-saas/app`, before the first compile:
 
 RUN: `wasp install`
 
-(`wasp install` generates the `@wasp.sh/spec` package the `*.wasp.ts` config imports from. It must run before the first `wasp start db` / `wasp db migrate-dev` / `wasp start`. If Wasp ever asks you to run it again later — say after `wasp clean` or a version bump — just rerun it.)
+(`wasp install` generates the `@wasp/spec` package the `*.wasp.ts` config imports from. It must run before the first `wasp db migrate-dev` / `wasp dev`. If Wasp ever asks you to run it again later — say after `wasp clean` or a version bump — just rerun it.)
 
 STOP: From here until the app is running, the learner owns the terminal commands.
 Do not run these commands in the agent terminal.
-Each learner terminal must be in the `my-saas/app` directory before running the command; give the learner the exact `cd` path if needed.
+The learner's terminal must be in the `my-saas/app` directory before running the command; give the learner the exact `cd` path if needed.
 
-LEARNER: Terminal A — run:
-```
-wasp start db
-```
-
-ASK: "Tell me when Terminal A says Postgres is ready/listening."
-
-LEARNER: Terminal B — run:
+LEARNER: In a real terminal — run:
 ```
 wasp db migrate-dev --name init
 ```
 
-This creates the initial database schema. `wasp db migrate-dev` must run in the learner's real terminal because Prisma may reject agent/non-interactive shells. This may take a minute the first time because it installs dependencies.
+This starts the Postgres database in Docker and creates the initial database schema. `wasp db migrate-dev` must run in the learner's real terminal because Prisma may reject agent/non-interactive shells. This may take a minute the first time because it installs dependencies.
 
 ASK: "Tell me when the migration finishes, or paste any error."
 
-LEARNER: In Terminal B — run:
+LEARNER: In that same terminal — run:
 ```
-wasp start
+wasp dev
 ```
 
 ASK: "Tell me when the app is running at http://localhost:3000."
 
-Once the app is up at `http://localhost:3000`, suggest they arrange their browser and Terminal B side by side so they can see both. Terminal A (running `wasp start db`) can stay minimized — just don't close it.
+Once the app is up at `http://localhost:3000`, suggest they arrange their browser and that terminal side by side so they can see both. `wasp dev` runs both the app and its database, so the terminal has to stay open.
 
 ASK: "❓ Take a quick look at the page that just loaded. Without clicking anything yet — what does this look like to you compared to the todo app from Phase 1 (or any toy app you've seen)?"
 
@@ -267,9 +258,9 @@ Note: "This is a *signup form*. The user types email and password, and an accoun
 
 LEARNER: 👉 Sign up with a test email like `test@example.com` and any password.
 
-They will need to find the verification link in the terminal. Explain to them: "In development, the template uses Wasp's **Dummy email sender** — instead of really emailing you, it prints the verification link to the server logs. Look in the terminal where you ran `wasp start` and find the block that starts with `Dummy email sender ✉️`. That block contains a verification URL — copy that URL into your browser. We'll wire up a real email service later for production."
+They will need to find the verification link in the terminal. Explain to them: "In development, the template uses Wasp's **Dummy email sender** — instead of really emailing you, it prints the verification link to the server logs. Look in the terminal where you ran `wasp dev` and find the block that starts with `Dummy email sender ✉️`. That block contains a verification URL — copy that URL into your browser. We'll wire up a real email service later for production."
 
-LEARNER: 👉 Find the `Dummy email sender ✉️` block in the `wasp start` terminal, copy the verification link, and open it in your browser.
+LEARNER: 👉 Find the `Dummy email sender ✉️` block in the `wasp dev` terminal, copy the verification link, and open it in your browser.
 
 STOP: The learner must find and open the verification link themselves. Do not continue until they confirm they are logged in and on the dashboard.
 
@@ -291,11 +282,11 @@ LEARNER: 👉 Click **Pricing** in the nav.
 
 ASK: "Tell me when you're on the pricing page."
 
-On the pricing page, point out: "These are subscription tiers. Open SaaS supports three payment providers out of the box — **Stripe**, **Lemon Squeezy**, and **Polar** — and you pick one when you set up your app. Click 'Buy' on a tier so we can talk about what *would* happen."
+On the pricing page, point out: "These are subscription tiers. Open SaaS supports four payment providers out of the box — **Stripe**, **Lemon Squeezy**, **Polar**, and **Paddle** — and you pick one when you set up your app. Click 'Buy' on a tier so we can talk about what *would* happen."
 
 LEARNER: 👉 Click **Buy/Subscribe** on a paid tier.
 
-Tell them: "The button is wired up in the UI, but nothing will happen yet — and that's expected. We haven't plugged in real API keys for any of the three payment providers (Stripe, Lemon Squeezy, or Polar), so the checkout URL doesn't redirect anywhere. In a real SaaS, this button would take the user to a checkout page hosted by your chosen provider — not by your app. We'll wire up real payment keys in a later module."
+Tell them: "The button is wired up in the UI, but nothing will happen yet — and that's expected. We haven't plugged in real API keys for any of the four payment providers (Stripe, Lemon Squeezy, Polar, or Paddle), so the checkout URL doesn't redirect anywhere. In a real SaaS, this button would take the user to a checkout page hosted by your chosen provider — not by your app. We'll wire up real payment keys in a later module."
 
 LEARNER: 👉 Click **Blog** in the nav.
 
@@ -342,7 +333,7 @@ Signed up                        →   Wasp Auth (email/Google/GitHub/Discord) +
 Verified their email             →   Email sender (Dummy in dev → SendGrid in prod, per Open SaaS default)
 Logged in                        →   Wasp Auth + your database
 Saw their dashboard              →   Your app + your database
-Clicked "Buy" on Pricing          →   Stripe / Lemon Squeezy / Polar
+Clicked "Buy" on Pricing          →   Stripe / Lemon Squeezy / Polar / Paddle
 Used the AI demo feature         →   OpenAI (or another AI provider)
 Uploaded a file (if they did)    →   AWS S3
 Daily stats in /admin            →   Plausible or Google Analytics
@@ -361,8 +352,7 @@ app/src/
 ├── demo-ai-app/    ← OpenAI integration
 ├── file-upload/    ← AWS S3 integration
 ├── landing-page/
-├── messages/
-├── payment/        ← Stripe / Lemon Squeezy / Polar integration + webhooks
+├── payment/        ← Stripe / Lemon Squeezy / Polar / Paddle integration + webhooks
 ├── server/
 ├── shared/
 └── user/
@@ -378,7 +368,7 @@ Now make the glue tangible. Print this snippet to show them what an `.env.server
 
 ```env
 DATABASE_URL=postgresql://...
-# Payments — fill in keys for whichever provider you chose (Stripe, Lemon Squeezy, or Polar)
+# Payments — fill in keys for whichever provider you chose (Stripe, Lemon Squeezy, Polar, or Paddle)
 STRIPE_API_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 SENDGRID_API_KEY=SG....
@@ -398,7 +388,7 @@ ASK: Great. Now we're going to actually modify some properties in our database. 
 
 SAY: In your app, there is also a secret entrance for administrators. It's not a seperate app or anything, just a dashboard that's only meant for the owners of the app. The admin dashboard at `/admin` is gated by an `isAdmin` boolean on the user — by default, the account they just signed up with isn't an admin yet, so visiting `/admin` won't work for you. We'll flip that flag now so they can see what's behind the gate.
 
-LEARNER: 👉 Open a **new terminal** (leave `wasp start db` and `wasp start` running in the others), `cd` into the `app/` directory, and run:
+LEARNER: 👉 Open a **new terminal** (leave `wasp dev` running in the other one), `cd` into the `app/` directory, and run:
 
 ```sh
 wasp db studio
@@ -489,9 +479,8 @@ Print final progress bar: `[■■■■] Module 1 complete — What's in the Bo
 ## Checkpoint
 Expected state after this module:
 - Open SaaS template scaffolded into `my-saas/` with `app/` and `blog/` subdirectories
-- `app/.env.server` populated from `.env.server.example` (dummy values, sufficient to boot)
-- Postgres running via `wasp start db` in one terminal
-- Initial Prisma migration applied; app running via `wasp start` in a second terminal at `http://localhost:3000`
+- `app/.env.server` and `app/.env.client` populated from their `.example` files (dummy values, sufficient to boot)
+- Initial Prisma migration applied; app and its Postgres database running via `wasp dev` in one terminal at `http://localhost:3000`
 - Learner has signed up, clicked through pricing, and seen that the checkout button is wired in the UI but doesn't redirect (no payment provider keys yet)
 - No code edits made by the learner
 

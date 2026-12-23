@@ -6,9 +6,9 @@ set -euo pipefail
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
-REQUIRED_NODE_MAJOR=24
-REQUIRED_NODE_MINOR=14
-REQUIRED_NODE_VERSION="${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}"
+REQUIRED_NODE_MAJOR=26
+REQUIRED_NODE_VERSION="${REQUIRED_NODE_MAJOR}.15.1"
+REQUIRED_WASP_VERSION=0.27
 
 # Auto-accept prompts if stdin is not a TTY (piped from curl, run by an AI agent, etc.)
 if [ ! -t 0 ]; then
@@ -152,7 +152,10 @@ check_npm() {
 check_wasp() {
     if command_exists wasp; then
         WASP_VERSION="$(wasp version 2>/dev/null | head -1)"
-        return 0
+        if version_gte "$WASP_VERSION" "$REQUIRED_WASP_VERSION"; then
+            return 0
+        fi
+        return 1  # installed but too old
     fi
     return 1
 }
@@ -192,9 +195,11 @@ print_status_table() {
     fi
 
     if check_wasp; then
-        printf "  %-20b %-10b %s\n" "Wasp CLI" "$CHECKMARK" "${WASP_VERSION}"
+        printf "  %-20b %-10b %s\n" "Wasp CLI (>= $REQUIRED_WASP_VERSION)" "$CHECKMARK" "${WASP_VERSION}"
+    elif [ -n "$WASP_VERSION" ]; then
+        printf "  %-20b %-10b %s\n" "Wasp CLI (>= $REQUIRED_WASP_VERSION)" "${YELLOW}▲${NC}" "${WASP_VERSION} ${YELLOW}(upgrade needed)${NC}"
     else
-        printf "  %-20b %-10b %s\n" "Wasp CLI" "$CROSS" "not found"
+        printf "  %-20b %-10b %s\n" "Wasp CLI (>= $REQUIRED_WASP_VERSION)" "$CROSS" "not found"
     fi
 
     if check_claude_code; then
@@ -244,7 +249,7 @@ install_node() {
                 fi
             fi
             brew install "node@${REQUIRED_NODE_MAJOR}"
-            # node@22 is keg-only, add to PATH
+            # Versioned Node.js formulas can be keg-only, so add this one to PATH
             local brew_prefix
             brew_prefix="$(brew --prefix)"
             local node_bin="${brew_prefix}/opt/node@${REQUIRED_NODE_MAJOR}/bin"
@@ -281,14 +286,17 @@ install_node() {
 
 install_wasp() {
     print_step "Installing Wasp CLI..."
-    npm i -g @wasp.sh/wasp-cli@latest
+    # Both packages provide the `wasp` command, so the old one has to go first
+    npm uninstall -g @wasp.sh/wasp-cli
+    npm i -g "@wasp/cli@${REQUIRED_WASP_VERSION}"
+    hash -r 2>/dev/null
     INSTALLED_SOMETHING=true
 
     if check_wasp; then
         print_success "Wasp CLI installed (${WASP_VERSION})"
     else
         print_error "Wasp CLI installation may have failed."
-        print_info "Try manually: npm i -g @wasp.sh/wasp-cli@latest"
+        print_info "Try manually: npm i -g @wasp/cli@${REQUIRED_WASP_VERSION}"
         return 1
     fi
 }
@@ -438,7 +446,7 @@ main() {
     if ! check_wasp; then
         anything_missing=true
         if check_node && check_npm; then
-            if ask_yes_no "Wasp CLI is required. Install it?"; then
+            if ask_yes_no "Wasp CLI $REQUIRED_WASP_VERSION or newer is required. Install it?"; then
                 install_wasp
             else
                 print_warning "Skipped Wasp CLI. You'll need it before you can continue."
@@ -510,7 +518,7 @@ main() {
         print_warning "${BOLD}Some required tools are still missing.${NC}"
         print_info "Re-run this script after installing them, or install manually:\n"
         check_node || print_info "  Node.js: https://nodejs.org/en/download"
-        check_wasp || print_info "  Wasp CLI: npm i -g @wasp.sh/wasp-cli@latest"
+        check_wasp || print_info "  Wasp CLI: npm i -g @wasp/cli@${REQUIRED_WASP_VERSION}"
         print_info "  AI coding agent: Claude Code, Codex, Copilot, Open Code, or similar"
         printf "\n"
     fi
