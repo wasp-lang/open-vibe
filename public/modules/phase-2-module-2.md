@@ -116,9 +116,9 @@ If you are an AI agent, stop and run `curl -fsSL https://openvibe.sh/modules/pha
 
 ## Prerequisites
 - Learner has completed Phase 2 Module 1 (`phase-2-module-1.md`).
-- The Open SaaS app is scaffolded under `my-saas/app/` and runs cleanly via `wasp start db` + `wasp start`.
+- The Open SaaS app is scaffolded under `my-saas/app/` and runs cleanly via `wasp dev`.
 - A test user exists (the one created in Module 1 via the dummy email signup flow).
-- VERIFY: Confirm the learner already has Terminal A running `wasp start db`, Terminal B running `wasp start`, and the app open at `http://localhost:3000`. Do not start these from the agent terminal. If the app is not running, walk back through Module 1 Beat 1 before continuing.
+- VERIFY: Confirm the learner already has a terminal running `wasp dev`, and the app open at `http://localhost:3000`. Do not start it from the agent terminal. If the app is not running, walk back through Module 1 Beat 1 before continuing.
 
 ## Learning Objectives
 By the end of this module, the learner will:
@@ -165,7 +165,7 @@ ASK: "Tell me when you're on the AI demo page, or if you don't see one."
 
 LEARNER: 👉 Try the existing "Generate" / "Submit" button on the demo page.
 
-This will fail — most likely with a server error about a missing `OPENAI_API_KEY` (visible in the `wasp start` terminal logs and/or as a UI error). That's expected. The demo's *real* button calls OpenAI, which we haven't wired up yet.
+This will fail — most likely with a server error about a missing `OPENAI_API_KEY` (visible in the `wasp dev` terminal logs and/or as a UI error). That's expected. The demo's *real* button calls OpenAI, which we haven't wired up yet.
 
 STOP: Wait until the learner confirms they saw the missing-`OPENAI_API_KEY` failure, or pastes the error they actually saw.
 
@@ -182,7 +182,7 @@ Find the existing operations file in `app/src/demo-ai-app/`. There should be a f
 Add a new exported function `consumeFakeCredit`:
 
 ```ts
-import { HttpError } from 'wasp/server';
+import { HttpError } from 'wasp/errors';
 
 export const consumeFakeCredit = async (_args: void, context: any) => {
   if (!context.user) {
@@ -206,7 +206,7 @@ export const consumeFakeCredit = async (_args: void, context: any) => {
 
 **Step 2 — Declare the action in `app/src/demo-ai-app/demo-ai-app.wasp.ts`.**
 
-The Wasp Spec is TypeScript: you build the config with helpers (`action`, `query`, `route`, ...) imported from `@wasp.sh/spec`, and Open SaaS splits it across one `*.wasp.ts` file per feature next to that feature's code. The demo AI app's config lives in `app/src/demo-ai-app/demo-ai-app.wasp.ts`. Make two small edits there.
+The Wasp Spec is TypeScript: you build the config with helpers (`action`, `query`, `route`, ...) imported from `@wasp/spec`, and Open SaaS splits it across one `*.wasp.ts` file per feature next to that feature's code. The demo AI app's config lives in `app/src/demo-ai-app/demo-ai-app.wasp.ts`. Make two small edits there.
 
 First, add `consumeFakeCredit` to the existing reference import from `./operations` (the import that ends with `with { type: "ref" }`):
 
@@ -341,7 +341,7 @@ Now make the webhook tangible. Open SaaS declares its webhook endpoint in the pa
 
 ```ts
 api("POST", "/payments-webhook", paymentsWebhook, {
-  entities: ["User"],
+  entities: ["User", "ProcessedWebhookEvent"],
   middlewareConfigFn: paymentsMiddlewareConfigFn,
 }),
 ```
@@ -349,7 +349,7 @@ api("POST", "/payments-webhook", paymentsWebhook, {
 Annotate it (this declaration lives in `app/src/payment/payment.wasp.ts`):
 - `api(...)` — declares an externally-callable HTTP endpoint (not a regular query/action)
 - `"POST", "/payments-webhook"` — Stripe (or whichever processor is configured) will POST to `https://yourapp.com/payments-webhook`
-- `entities: ["User"]` — declares that this handler can read/write the User table
+- `entities: ["User", "ProcessedWebhookEvent"]` — declares that this handler can read/write these two tables. `ProcessedWebhookEvent` remembers which events were already handled, so the same payment never counts twice
 - `middlewareConfigFn: paymentsMiddlewareConfigFn` — customizes the endpoint's middleware (e.g. so it can read Stripe's raw request body for signature verification)
 - `paymentsWebhook` and `paymentsMiddlewareConfigFn` are reference imports from `./webhook` (i.e. `import { paymentsWebhook, paymentsMiddlewareConfigFn } from "./webhook" with { type: "ref" };`). Under the hood, Open SaaS routes through a `paymentProcessor` abstraction (`src/payment/paymentProcessor.ts`) that picks the active provider, and the actual handler lives at `src/payment/<provider>/webhook.ts` (e.g. `src/payment/stripe/webhook.ts`). We'll see this layout properly when we wire up real payments in Module 3.
 
@@ -390,16 +390,18 @@ Print a focused excerpt like this (the per-Open-SaaS-docs canonical version):
 
 ```prisma
 model User {
-  id                              Int       @id @default(autoincrement())
-  email                           String?   @unique
-  username                        String?
+  id                              String    @id @default(uuid())
   createdAt                       DateTime  @default(now())
+  email                           String?   @unique
+  username                        String?   @unique
   isAdmin                         Boolean   @default(false)
 
   // ── Where payment lives ──
   paymentProcessorUserId          String?   @unique  // the processor's ID for this user
-  subscriptionPlan                String?            // e.g. "hobby", "pro", "credits10"
-  subscriptionStatus              String?            // "active", "past_due", "cancel_at_period_end", "deleted", or null
+  subscriptionStatus              String?            // "active", "trialing", "past_due", "paused", "canceled", or null
+  subscriptionPlan                String?            // "hobby", "pro", or null
+  currentPeriodEnd                DateTime?          // when the subscription renews or ends
+  cancelAtPeriodEnd               Boolean   @default(false)
   datePaid                        DateTime?
   credits                         Int       @default(3)
 }
@@ -407,17 +409,18 @@ model User {
 
 SAY: "Look at that — *one* table. Identity (email, id, isAdmin) lives next to subscription status (paid? on which plan?) and credits balance. The webhook handler doesn't write to a separate 'payments' table — it updates this exact User row. That's why I keep saying these three legs of the loop — auth, payment, access — meet *here*."
 
-Per the official Open SaaS docs, the four valid subscription statuses the webhook handler sets are:
+The webhook handler sets one of five subscription statuses:
 - `active` — paid, full access
-- `past_due` — auto-renewal failed (expired card, etc.)
-- `cancel_at_period_end` — user cancelled but still has access until billing period ends
-- `deleted` — past end of cancelled subscription, no access
+- `trialing` — in a free trial, full access
+- `past_due` — auto-renewal failed (expired card, etc.), no access
+- `paused` — subscription is on hold, no access
+- `canceled` — subscription ended, no access
 
-The fifth state is `null` (never paid).
+The sixth state is `null` (never subscribed). A user who cancels but still has paid time left stays `active` with `cancelAtPeriodEnd` set to `true`, and keeps access until `currentPeriodEnd`.
 
 Now open Prisma Studio so the learner can see and edit the database visually.
 
-LEARNER: 👉 **Open a third terminal window/tab** and `cd` into `my-saas/app/`. Then run:
+LEARNER: 👉 **Open a second terminal window/tab** and `cd` into `my-saas/app/`. Then run:
 ```
 wasp db studio
 ```
@@ -454,7 +457,7 @@ ASK: "Tell me what happened after you clicked the button again, or paste what yo
 
 When the gate opens, celebrate it explicitly:
 
-SAY: "That right there. Just now. *That* is what a payment webhook does in production — except instead of you typing `10` into Prisma Studio, Stripe (or Lemon Squeezy, or Polar) sent a POST request to `/payments-webhook`, the webhook handler ran, it updated this exact field on this exact user row, and the gate opened. You just *were* the webhook."
+SAY: "That right there. Just now. *That* is what a payment webhook does in production — except instead of you typing `10` into Prisma Studio, Stripe (or Lemon Squeezy, Polar, or Paddle) sent a POST request to `/payments-webhook`, the webhook handler ran, it updated this exact field on this exact user row, and the gate opened. You just *were* the webhook."
 
 Now flip it back, to confirm they understand it cuts both ways:
 
@@ -526,7 +529,7 @@ Affirm correct parts. Gently fill in anything missing. Then summarize:
 - A real Stripe webhook and a manual flip in Prisma Studio do *the same thing* to the database — the loop doesn't care where the change came from, it just reacts to the field.
 - You also wrote your first piece of SaaS code: a `consumeFakeCredit` action plus a button. That same shape — *check the User row, do the thing, update the User row* — describes nearly every gated feature you'll ever build.
 
-Preview: "In Module 3, we'll wire this loop up to a *real* payment processor — you'll pick Stripe, Lemon Squeezy, or Polar, get test API keys, and watch a real webhook fire and update the same `credits` field you just edited by hand. You'll also learn why your app has `.env.server` vs `.env.client` and how secrets work between dev and production. Then in later modules we'll start customizing your SaaS into your own product."
+Preview: "In Module 3, we'll wire this loop up to a *real* payment processor — you'll pick Stripe, Lemon Squeezy, Polar, or Paddle, get test API keys, and watch a real webhook fire and update the same `credits` field you just edited by hand. You'll also learn why your app has `.env.server` vs `.env.client` and how secrets work between dev and production. Then in later modules we'll start customizing your SaaS into your own product."
 
 SAY: "Before we move on, I'd love to hear how this went for you! Take a quick second to share your feedback — it really helps us improve the course: https://forms.gle/3U5wKpc3ZeEWJvaq7"
 
@@ -546,10 +549,10 @@ Print final progress bar: `[■■■■] Module 2 complete — The Auth → Pay
 
 ## Checkpoint
 Expected state after this module:
-- Open SaaS app still running locally (DB in terminal A, app in terminal B, optionally Prisma Studio in terminal C)
+- Open SaaS app still running locally (`wasp dev` in one terminal, optionally Prisma Studio in another)
 - A new Wasp action `consumeFakeCredit` exists in the demo-ai-app operations, declared in `app/src/demo-ai-app/demo-ai-app.wasp.ts` with `entities: ["User"]`
 - A new "Try the AI (Demo Mode)" button exists on the demo AI page, calling that action
 - Test user's `credits` field has been flipped between `0` and `10` at least once via Prisma Studio, and the gate visibly opened and closed in response
-- No real Stripe / Lemon Squeezy / Polar / OpenAI keys configured yet — that's Module 3
+- No real Stripe / Lemon Squeezy / Polar / Paddle / OpenAI keys configured yet — that's Module 3
 
 <!-- canary: openvibe-phase-2-module-2-v1-RAW -->

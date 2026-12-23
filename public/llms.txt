@@ -102,7 +102,7 @@ fetching Module 1.
 | Setup *(shared with Phase 1)* | `/modules/setup.md` |
 | Module 1 — What's in the Box? | `/modules/phase-2-module-1.md` |
 | Module 2 — The Auth → Payment → Access Loop | `/modules/phase-2-module-2.md` |
-| Module 3 — Wire Up Real Payments (Stripe / Lemon Squeezy / Polar) | `/modules/phase-2-module-3.md` *(Coming Soon)* |
+| Module 3 — Wire Up Real Payments (Stripe / Lemon Squeezy / Polar / Paddle) | `/modules/phase-2-module-3.md` *(Coming Soon)* |
 
 ### Start now
 
